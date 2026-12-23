@@ -96,7 +96,7 @@ class ArmSessionTests(unittest.TestCase):
                 move("right", 0.5),
             ],
             times=[100],
-            wait_for_start=True,
+            start_on_startup=False,
         )
 
         stopped = [("status_right", "stopped"), ("status_left", "stopped")]

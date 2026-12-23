@@ -62,8 +62,8 @@ command : string["start"] or string["stop"]
     ``start`` begins a session: the arms take position commands and answer
     requests, and ``start_epoch`` advances by one. ``stop`` ends it: position
     commands and requests are ignored until the next ``start``. Each command
-    is answered on ``status_right`` and ``status_left``. Without
-    ``--wait-for-start`` the node begins in its first session.
+    is answered on ``status_right`` and ``status_left``. With
+    ``--no-start-on-startup`` the node begins stopped.
 
 request_position : any
     Sample both arms and publish canonical position outputs only. The payload
@@ -149,9 +149,10 @@ environment; boolean flags gain a ``--no-*`` form (e.g. ``--no-render``,
     Enable offscreen camera rendering and publish JPEG frames.  Adds latency;
     leave off if cameras are not needed.
 
---wait-for-start
-    Begin stopped and wait for a ``start`` on ``command``, as the arm node
-    does.  The default is to begin started.
+--start-on-startup
+    Start the arms when the node starts (default).  With
+    ``--no-start-on-startup``, begin stopped and wait for a ``start`` on
+    ``command``.
 
 --debug-frames
     Draw the VR controller coordinate frames as coloured arrows in the viewer.
@@ -563,13 +564,13 @@ def _run_dora(
     origin_type: str = _DEFAULT_ORIGIN_FRAME_TYPE,
     use_ctrl: bool = False,
     debug_frames: bool = False,
-    wait_for_start: bool = False,
+    start_on_startup: bool = True,
 ) -> None:
     print("[dora] Event loop started.")
     pose_right: np.ndarray | None = None
     pose_left: np.ndarray | None = None
     button_x_prev = False
-    started = not wait_for_start
+    started = start_on_startup
     start_epoch = 1 if started else 0
 
     def output_metadata(metadata: dict | None = None) -> dict:
@@ -879,10 +880,10 @@ def _env_choice(name: str, fallback: str, choices) -> str:
     return value
 
 
-def _env_bool(name: str) -> bool:
+def _env_bool(name: str, default: bool = False) -> bool:
     value = _env(name)
     if value is None:
-        return False
+        return default
     lowered = value.strip().lower()
     if lowered in _TRUE_WORDS:
         return True
@@ -997,12 +998,12 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     p.add_argument(
-        "--wait-for-start",
+        "--start-on-startup",
         action=argparse.BooleanOptionalAction,
-        default=_env_bool("WAIT_FOR_START"),
+        default=_env_bool("START_ON_STARTUP", default=True),
         help=(
-            "Begin stopped and wait for a start command, as the arm node does "
-            f"(default: begin started; env: {_ENV_PREFIX}WAIT_FOR_START)"
+            "Start the arms on startup; when disabled, wait for a start command "
+            f"(default: enabled; env: {_ENV_PREFIX}START_ON_STARTUP)"
         ),
     )
     p.add_argument(
@@ -1102,7 +1103,7 @@ def main() -> None:
                     args.origin_frame_type,
                     args.ctrl,
                     args.debug_frames,
-                    args.wait_for_start,
+                    args.start_on_startup,
                 ),
                 daemon=True,
             )
@@ -1139,7 +1140,7 @@ def main() -> None:
                 args.origin_frame_type,
                 args.ctrl,
                 args.debug_frames,
-                args.wait_for_start,
+                args.start_on_startup,
             ),
             daemon=True,
         )

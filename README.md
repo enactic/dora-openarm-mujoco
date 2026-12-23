@@ -122,8 +122,8 @@ advances by one, and the arms take position commands and answer requests.
 `start`. Each command is answered on `status_right` and `status_left` with
 `started` or `stopped`; the answer carries the command's metadata except for
 `timestamp`, and `start_epoch`. The node begins in its first session
-(`start_epoch` 1), or stopped (`start_epoch` 0) with `--wait-for-start`, and
-publishes its status on startup.
+(`start_epoch` 1), or stopped (`start_epoch` 0) with `--no-start-on-startup`,
+and publishes its status on startup.
 
 Every `position_*` and `state_*` output carries `start_epoch`. A position
 command whose metadata has a `start_epoch` other than the current one is
@@ -151,7 +151,7 @@ Pass these via the `args:` field in the dataflow YAML, or directly on the comman
 | `--ctrl` | off | Write incoming positions to `data.ctrl` and step the physics (`mj_step`) to simulate actuator control. The default writes directly to `data.qpos` with `mj_forward`. |
 | `--viewer` | off | Open the interactive MuJoCo viewer window. Requires a display. |
 | `--render` | off | Enable offscreen camera rendering and publish JPEG frames. Leave off if cameras are not needed. |
-| `--wait-for-start` | off | Begin stopped and wait for a `start` on `command`, as the arm node does. The default is to begin started. |
+| `--[no-]start-on-startup` | on | Whether to start the arms when the node starts. When disabled, send `start` to the `command` input to start them. |
 | `--debug-frames` | off | Draw VR controller poses as coloured arrows in the viewer. Only visible with `--viewer`. |
 | `--origin-frame NAME` | `arm_origin` | Frame incoming `pose_right`/`pose_left` are relative to; the overlay composes poses with its live world pose and draws the reference axes there. Pass `world` for raw world-frame poses. Missing frame → warning + world fallback. |
 | `--origin-frame-type TYPE` | `site` | MuJoCo object type of `--origin-frame`. Choices: `body`, `site`, `geom`. |
@@ -170,7 +170,7 @@ Every argument's default can also be set via an environment variable named
 | `DORA_OPENARM_MUJOCO_CTRL` | `--ctrl` |
 | `DORA_OPENARM_MUJOCO_VIEWER` | `--viewer` |
 | `DORA_OPENARM_MUJOCO_RENDER` | `--render` |
-| `DORA_OPENARM_MUJOCO_WAIT_FOR_START` | `--wait-for-start` |
+| `DORA_OPENARM_MUJOCO_START_ON_STARTUP` | `--start-on-startup` |
 | `DORA_OPENARM_MUJOCO_DEBUG_FRAMES` | `--debug-frames` |
 | `DORA_OPENARM_MUJOCO_ORIGIN_FRAME` | `--origin-frame` |
 | `DORA_OPENARM_MUJOCO_ORIGIN_FRAME_TYPE` | `--origin-frame-type` |
