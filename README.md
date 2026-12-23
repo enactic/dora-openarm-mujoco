@@ -68,6 +68,7 @@ uv run dora run dataflow-dummy.yaml
 |----|------|-------------|
 | `move_position_right` | `float32[8]` or `struct{qpos: float32[8]}` | Target joint positions for the right arm: joints 1-7 then the gripper. Legacy `new_position` structs are also accepted. |
 | `move_position_left` | `float32[8]` or `struct{qpos: float32[8]}` | Same layout for the left arm. |
+| `command` | `string[1]` | `start` begins a session and `stop` ends it; see [Sessions](#sessions). |
 | `request_position` | any | Sample both arms and publish only `position_*`. The payload is ignored; `observation_timestamp` records the snapshot time. |
 | `request_state` | any | Sample both arms and publish only `state_*`. The payload is ignored; `observation_timestamp` records the snapshot time. |
 | `pose_right` | `float32[7]` | VR controller pose `[x, y, z, qw, qx, qy, qz]`, expressed in the `--origin-frame` frame (default: the scene's `arm_origin` site). Used only with `--debug-frames`. |
@@ -79,6 +80,7 @@ uv run dora run dataflow-dummy.yaml
 | ID | Type | Description |
 |----|------|-------------|
 | `status` | `string[1]` | `ready`, published once on startup. |
+| `status_right`, `status_left` | `string[1]` | `started` or `stopped`, published on startup and in answer to each `command`. |
 | `position_right`, `position_left` | `struct{qpos: float32[8]}` | Joint positions sampled on each `request_position` event. |
 | `state_right`, `state_left` | struct | Full state sampled on `request_state`: `qpos`, `qvel`, `qtorque` (float32[8]), `tmos`, `trotor` (int32[8]), `motor_status` (string[8]), and `bus` (struct). Torque is MuJoCo generalized actuator force; temperatures are zero placeholders. |
 | `camera_wrist_right` | `uint8[N]` | JPEG frame, ~30 Hz. Requires `--render`. |
@@ -102,6 +104,7 @@ to a timer independent of control outputs. `request_position` publishes only
 `position_*`; `request_state` publishes only `state_*`, which includes qpos,
 velocity, and actuator force.
 Startup publishes `ready`; position commands only update the simulation target.
+A stopped session answers no request (see [Sessions](#sessions)).
 Each request samples both arms under one lock.
 After sampling both arms, the node captures one `time.time_ns()` timestamp
 before releasing the lock and uses it as `observation_timestamp` for every
@@ -109,6 +112,22 @@ output of that request. This is integer Unix wall-clock nanoseconds, not the
 request time or MuJoCo simulation time (`data.time`). Request metadata is copied
 without modification except for `timestamp`, which is removed from the copy so
 Dora supplies each output message timestamp.
+
+### Sessions
+
+The arms follow the arm node's `command` input, so a dataflow written for
+dora-openarm runs on the simulator. `start` begins a session: `start_epoch`
+advances by one, and the arms take position commands and answer requests.
+`stop` ends it: position commands and requests are ignored until the next
+`start`. Each command is answered on `status_right` and `status_left` with
+`started` or `stopped`; the answer carries the command's metadata except for
+`timestamp`, and `start_epoch`. The node begins in its first session
+(`start_epoch` 1), or stopped (`start_epoch` 0) with `--wait-for-start`, and
+publishes its status on startup.
+
+Every `position_*` and `state_*` output carries `start_epoch`. A position
+command whose metadata has a `start_epoch` other than the current one is
+ignored; one without it is taken.
 
 To migrate an older dataflow, rename command inputs from `position_*` to
 `move_position_*`, replace MuJoCo's `arm_right_observation` and
@@ -132,6 +151,7 @@ Pass these via the `args:` field in the dataflow YAML, or directly on the comman
 | `--ctrl` | off | Write incoming positions to `data.ctrl` and step the physics (`mj_step`) to simulate actuator control. The default writes directly to `data.qpos` with `mj_forward`. |
 | `--viewer` | off | Open the interactive MuJoCo viewer window. Requires a display. |
 | `--render` | off | Enable offscreen camera rendering and publish JPEG frames. Leave off if cameras are not needed. |
+| `--wait-for-start` | off | Begin stopped and wait for a `start` on `command`, as the arm node does. The default is to begin started. |
 | `--debug-frames` | off | Draw VR controller poses as coloured arrows in the viewer. Only visible with `--viewer`. |
 | `--origin-frame NAME` | `arm_origin` | Frame incoming `pose_right`/`pose_left` are relative to; the overlay composes poses with its live world pose and draws the reference axes there. Pass `world` for raw world-frame poses. Missing frame → warning + world fallback. |
 | `--origin-frame-type TYPE` | `site` | MuJoCo object type of `--origin-frame`. Choices: `body`, `site`, `geom`. |
@@ -150,6 +170,7 @@ Every argument's default can also be set via an environment variable named
 | `DORA_OPENARM_MUJOCO_CTRL` | `--ctrl` |
 | `DORA_OPENARM_MUJOCO_VIEWER` | `--viewer` |
 | `DORA_OPENARM_MUJOCO_RENDER` | `--render` |
+| `DORA_OPENARM_MUJOCO_WAIT_FOR_START` | `--wait-for-start` |
 | `DORA_OPENARM_MUJOCO_DEBUG_FRAMES` | `--debug-frames` |
 | `DORA_OPENARM_MUJOCO_ORIGIN_FRAME` | `--origin-frame` |
 | `DORA_OPENARM_MUJOCO_ORIGIN_FRAME_TYPE` | `--origin-frame-type` |

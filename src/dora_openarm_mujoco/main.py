@@ -58,24 +58,36 @@ button_x : bool[1]
     The trigger is edge-detected: the button must be released before the
     next reset can fire.
 
+command : string["start"] or string["stop"]
+    ``start`` begins a session: the arms take position commands and answer
+    requests, and ``start_epoch`` advances by one. ``stop`` ends it: position
+    commands and requests are ignored until the next ``start``. Each command
+    is answered on ``status_right`` and ``status_left``. Without
+    ``--wait-for-start`` the node begins in its first session.
+
 request_position : any
     Sample both arms and publish canonical position outputs only. The payload
     is ignored. ``observation_timestamp`` records the snapshot time in Unix
     nanoseconds. Request metadata is preserved except for ``timestamp``, which
-    Dora supplies for the output message. No prior command is needed.
+    Dora supplies for the output message. No prior position command is
+    needed.
 
 request_state : any
     Sample both arms and publish canonical state outputs only. The payload
     is ignored. ``observation_timestamp`` records the snapshot time in Unix
     nanoseconds shared by all outputs of the request. Request metadata is
     preserved except for ``timestamp``, which Dora supplies for each output.
-    No prior command is needed.
+    No prior position command is needed.
     Arm observations are published only in response to these request inputs.
 
 Outputs
 -------
 status : string["ready"]
     Published once on startup so downstream nodes know the sim is live.
+
+status_right / status_left : string["started"] or string["stopped"]
+    The arms' session state, published on startup and in answer to each
+    ``command``, with ``start_epoch`` in the metadata.
 
 position_right / position_left : struct{qpos: float32[8]}
     Joint positions sampled on each ``request_position`` event.
@@ -136,6 +148,10 @@ environment; boolean flags gain a ``--no-*`` form (e.g. ``--no-render``,
 --render
     Enable offscreen camera rendering and publish JPEG frames.  Adds latency;
     leave off if cameras are not needed.
+
+--wait-for-start
+    Begin stopped and wait for a ``start`` on ``command``, as the arm node
+    does.  The default is to begin started.
 
 --debug-frames
     Draw the VR controller coordinate frames as coloured arrows in the viewer.
@@ -216,6 +232,8 @@ _CAMERAS = [
 
 # Maps dora input IDs to arm sides for position events.
 _ARM_INPUT_SIDES = {"move_position_right": "right", "move_position_left": "left"}
+
+_SIDES = ("right", "left")
 
 _QPOS_TYPE = pa.struct([("qpos", pa.list_(pa.float32()))])
 _BUS_TYPE = pa.struct(
@@ -516,6 +534,16 @@ def _handle_arm(
             mujoco.mj_forward(model, data)
 
 
+def _command_epoch_matches(metadata: dict, start_epoch: int) -> bool:
+    """Accept commands without an epoch or addressed to the current session."""
+    if "start_epoch" not in metadata:
+        return True
+    value = metadata["start_epoch"]
+    return (
+        isinstance(value, int) and not isinstance(value, bool) and value == start_epoch
+    )
+
+
 # ── dora event loop (background thread) ───────────────────────────────────────
 
 
@@ -535,11 +563,30 @@ def _run_dora(
     origin_type: str = _DEFAULT_ORIGIN_FRAME_TYPE,
     use_ctrl: bool = False,
     debug_frames: bool = False,
+    wait_for_start: bool = False,
 ) -> None:
     print("[dora] Event loop started.")
     pose_right: np.ndarray | None = None
     pose_left: np.ndarray | None = None
     button_x_prev = False
+    started = not wait_for_start
+    start_epoch = 1 if started else 0
+
+    def output_metadata(metadata: dict | None = None) -> dict:
+        result = dict(metadata or {})
+        result.pop("timestamp", None)
+        result["start_epoch"] = start_epoch
+        return result
+
+    def send_status(metadata: dict | None = None) -> None:
+        for side in _SIDES:
+            node.send_output(
+                f"status_{side}",
+                pa.array(["started" if started else "stopped"]),
+                metadata=output_metadata(metadata),
+            )
+
+    send_status()
 
     try:
         for event in node:
@@ -550,7 +597,27 @@ def _run_dora(
 
             eid = event["id"]
 
-            if eid in _ARM_INPUT_SIDES:
+            if eid == "command":
+                command = event["value"][0].as_py()
+                if command == "start":
+                    started = True
+                    start_epoch += 1
+                    send_status(event.get("metadata"))
+                elif command == "stop":
+                    started = False
+                    send_status(event.get("metadata"))
+            elif not started and (
+                eid in _ARM_INPUT_SIDES or eid in ("request_position", "request_state")
+            ):
+                pass
+            elif eid in _ARM_INPUT_SIDES and not _command_epoch_matches(
+                event.get("metadata", {}), start_epoch
+            ):
+                print(
+                    f"[dora] Ignoring {eid} with malformed or stale start_epoch: "
+                    f"{event['metadata'].get('start_epoch')!r} (current={start_epoch})"
+                )
+            elif eid in _ARM_INPUT_SIDES:
                 value = event["value"]
 
                 if isinstance(value, pa.StructArray):
@@ -578,8 +645,7 @@ def _run_dora(
                         for side in ("right", "left")
                     }
                     snapshot_timestamp = time.time_ns()
-                metadata = dict(event.get("metadata", {}))
-                metadata.pop("timestamp", None)
+                metadata = output_metadata(event.get("metadata"))
                 metadata["observation_timestamp"] = snapshot_timestamp
                 for side, qpos in positions.items():
                     node.send_output(
@@ -594,8 +660,7 @@ def _run_dora(
                         for side in ("right", "left")
                     }
                     snapshot_timestamp = time.time_ns()
-                metadata = dict(event.get("metadata", {}))
-                metadata.pop("timestamp", None)
+                metadata = output_metadata(event.get("metadata"))
                 metadata["observation_timestamp"] = snapshot_timestamp
                 for side, state in states.items():
                     node.send_output(
@@ -932,6 +997,15 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     p.add_argument(
+        "--wait-for-start",
+        action=argparse.BooleanOptionalAction,
+        default=_env_bool("WAIT_FOR_START"),
+        help=(
+            "Begin stopped and wait for a start command, as the arm node does "
+            f"(default: begin started; env: {_ENV_PREFIX}WAIT_FOR_START)"
+        ),
+    )
+    p.add_argument(
         "--debug-frames",
         action=argparse.BooleanOptionalAction,
         default=_env_bool("DEBUG_FRAMES"),
@@ -1028,6 +1102,7 @@ def main() -> None:
                     args.origin_frame_type,
                     args.ctrl,
                     args.debug_frames,
+                    args.wait_for_start,
                 ),
                 daemon=True,
             )
@@ -1064,6 +1139,7 @@ def main() -> None:
                 args.origin_frame_type,
                 args.ctrl,
                 args.debug_frames,
+                args.wait_for_start,
             ),
             daemon=True,
         )
