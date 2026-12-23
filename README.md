@@ -69,8 +69,8 @@ uv run dora run dataflow-dummy.yaml
 | `move_position_right` | `float32[8]` or `struct{qpos: float32[8]}` | Target joint positions for the right arm: joints 1-7 then the gripper. Legacy `new_position` structs are also accepted. |
 | `move_position_left` | `float32[8]` or `struct{qpos: float32[8]}` | Same layout for the left arm. |
 | `command` | `string[1]` | `start` begins a session and `stop` ends it; see [Sessions](#sessions). |
-| `request_position` | any | Sample both arms and publish only `position_*`. The payload is ignored; `observation_timestamp` records the snapshot time. |
-| `request_state` | any | Sample both arms and publish only `state_*`. The payload is ignored; `observation_timestamp` records the snapshot time. |
+| `request_position` | any | Sample both arms and publish `position_*`, with `commanded_position_*` for an arm that has taken a position command. The payload is ignored; `observation_timestamp` records the snapshot time. |
+| `request_state` | any | Sample both arms and publish `state_*`, with `commanded_position_*` for an arm that has taken a position command. The payload is ignored; `observation_timestamp` records the snapshot time. |
 | `pose_right` | `float32[7]` | VR controller pose `[x, y, z, qw, qx, qy, qz]`, expressed in the `--origin-frame` frame (default: the scene's `arm_origin` site). Used only with `--debug-frames`. |
 | `pose_left` | `float32[7]` | Same for the left controller. |
 | `button_x` | `bool[1]` | X button state. Edge-triggered: on press every scene joint on non-arm bodies (freejoint objects plus fixtures like drawers/doors) snaps back to the `--keyframe` pose; with `--randomize-objects` the freejoint objects land at a randomized pose instead. The button must be released to re-arm. |
@@ -82,6 +82,7 @@ uv run dora run dataflow-dummy.yaml
 | `status` | `string[1]` | `ready`, published once on startup. |
 | `status_right`, `status_left` | `string[1]` | `started` or `stopped`, published on startup and in answer to each `command`. |
 | `position_right`, `position_left` | `struct{qpos: float32[8]}` | Joint positions sampled on each `request_position` event. |
+| `commanded_position_right`, `commanded_position_left` | `struct{qpos: float32[8]}` | The session's last target written into the simulation, published with each `request_position` and `request_state` once the arm has taken a position command. |
 | `state_right`, `state_left` | struct | Full state sampled on `request_state`: `qpos`, `qvel`, `qtorque` (float32[8]), `tmos`, `trotor` (int32[8]), `motor_status` (string[8]), and `bus` (struct). Torque is MuJoCo generalized actuator force; temperatures are zero placeholders. |
 | `camera_wrist_right` | `uint8[N]` | JPEG frame, ~30 Hz. Requires `--render`. |
 | `camera_wrist_left` | `uint8[N]` | JPEG frame, ~30 Hz. Requires `--render`. |
@@ -100,9 +101,10 @@ The simulator does not model CAN communication, motor faults, or temperature.
 
 Arm snapshots are published only on `request_position` or `request_state`,
 including before the first position command. Connect the desired request input
-to a timer independent of control outputs. `request_position` publishes only
-`position_*`; `request_state` publishes only `state_*`, which includes qpos,
-velocity, and actuator force.
+to a timer independent of control outputs. `request_position` publishes
+`position_*` and not `state_*`; `request_state` publishes `state_*`, which
+includes qpos, velocity, and actuator force, and not `position_*`. Either
+also publishes `commanded_position_*` (see [Sessions](#sessions)).
 Startup publishes `ready`; position commands only update the simulation target.
 A stopped session answers no request (see [Sessions](#sessions)).
 Each request samples both arms under one lock.
@@ -125,9 +127,15 @@ advances by one, and the arms take position commands and answer requests.
 (`start_epoch` 1), or stopped (`start_epoch` 0) with `--no-start-on-startup`,
 and publishes its status on startup.
 
-Every `position_*` and `state_*` output carries `start_epoch`. A position
-command whose metadata has a `start_epoch` other than the current one is
-ignored; one without it is taken.
+Every `position_*`, `state_*` and `commanded_position_*` output carries
+`start_epoch`. A position command whose metadata has a `start_epoch` other
+than the current one is ignored; one without it is taken.
+
+`commanded_position_*` is the last target of the session that was written into
+the simulation. It carries the snapshot's metadata, the position command's own
+metadata except for `timestamp`, and `dispatch_timestamp`: when the target was
+written, in integer Unix nanoseconds. An arm that has taken no position command
+in the session publishes none.
 
 To migrate an older dataflow, rename command inputs from `position_*` to
 `move_position_*`, replace MuJoCo's `arm_right_observation` and

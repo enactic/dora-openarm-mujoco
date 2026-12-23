@@ -66,15 +66,17 @@ command : string["start"] or string["stop"]
     ``--no-start-on-startup`` the node begins stopped.
 
 request_position : any
-    Sample both arms and publish canonical position outputs only. The payload
-    is ignored. ``observation_timestamp`` records the snapshot time in Unix
+    Sample both arms and publish the position outputs, with the commanded
+    position of an arm that has taken a position command. The payload is
+    ignored. ``observation_timestamp`` records the snapshot time in Unix
     nanoseconds. Request metadata is preserved except for ``timestamp``, which
     Dora supplies for the output message. No prior position command is
     needed.
 
 request_state : any
-    Sample both arms and publish canonical state outputs only. The payload
-    is ignored. ``observation_timestamp`` records the snapshot time in Unix
+    Sample both arms and publish the state outputs, with the commanded
+    position of an arm that has taken a position command. The payload is
+    ignored. ``observation_timestamp`` records the snapshot time in Unix
     nanoseconds shared by all outputs of the request. Request metadata is
     preserved except for ``timestamp``, which Dora supplies for each output.
     No prior position command is needed.
@@ -91,6 +93,13 @@ status_right / status_left : string["started"] or string["stopped"]
 
 position_right / position_left : struct{qpos: float32[8]}
     Joint positions sampled on each ``request_position`` event.
+
+commanded_position_right / commanded_position_left : struct{qpos: float32[8]}
+    The last target of the session written into the simulation, published
+    with each ``request_position`` and ``request_state`` once the arm has
+    taken a position command. ``dispatch_timestamp`` records when the target
+    was written, in Unix nanoseconds; the command's own metadata is kept
+    except for ``timestamp``.
 
 state_right / state_left : struct{qpos, qvel, qtorque, tmos, trotor, motor_status, bus}
     Eight-motor state sampled on each ``request_state`` event: joints 1-7 then
@@ -572,6 +581,9 @@ def _run_dora(
     button_x_prev = False
     started = start_on_startup
     start_epoch = 1 if started else 0
+    # Side -> the target, dispatch timestamp and metadata of the session's
+    # last position command.
+    commanded: dict[str, tuple[np.ndarray, int, dict]] = {}
 
     def output_metadata(metadata: dict | None = None) -> dict:
         result = dict(metadata or {})
@@ -585,6 +597,21 @@ def _run_dora(
                 f"status_{side}",
                 pa.array(["started" if started else "stopped"]),
                 metadata=output_metadata(metadata),
+            )
+
+    def send_commanded_positions(metadata: dict) -> None:
+        for side, (target, dispatch_timestamp, command_metadata) in commanded.items():
+            node.send_output(
+                f"commanded_position_{side}",
+                pa.array([{"qpos": target}], type=_QPOS_TYPE),
+                metadata={
+                    **metadata,
+                    **command_metadata,
+                    # Keys this node sets take precedence over the command's.
+                    "start_epoch": metadata["start_epoch"],
+                    "observation_timestamp": metadata["observation_timestamp"],
+                    "dispatch_timestamp": dispatch_timestamp,
+                },
             )
 
     send_status()
@@ -603,6 +630,7 @@ def _run_dora(
                 if command == "start":
                     started = True
                     start_epoch += 1
+                    commanded.clear()
                     send_status(event.get("metadata"))
                 elif command == "stop":
                     started = False
@@ -629,8 +657,9 @@ def _run_dora(
                         value = np.array(value.field("new_position"), dtype=np.float32)
                 values = np.array(value, dtype=np.float32)
                 if values.shape == (8,):
+                    side = _ARM_INPUT_SIDES[eid]
                     _handle_arm(
-                        _ARM_INPUT_SIDES[eid],
+                        side,
                         values,
                         model,
                         data,
@@ -639,6 +668,9 @@ def _run_dora(
                         data_lock,
                         use_ctrl,
                     )
+                    command_metadata = dict(event.get("metadata", {}))
+                    command_metadata.pop("timestamp", None)
+                    commanded[side] = (values, time.time_ns(), command_metadata)
             elif eid == "request_position":
                 with _lock(viewer, data_lock):
                     positions = {
@@ -654,6 +686,7 @@ def _run_dora(
                         pa.array([{"qpos": qpos}], type=_QPOS_TYPE),
                         metadata=metadata,
                     )
+                send_commanded_positions(metadata)
             elif eid == "request_state":
                 with _lock(viewer, data_lock):
                     states = {
@@ -669,6 +702,7 @@ def _run_dora(
                         pa.array([state], type=_STATE_TYPE),
                         metadata=metadata,
                     )
+                send_commanded_positions(metadata)
             elif eid == "pose_right":
                 pose_right = extract_values(event["value"], "pose")[:7]
             elif eid == "pose_left":
