@@ -157,3 +157,17 @@ class ArmSessionTests(unittest.TestCase):
             [name for name, _, _ in sent[-2:]], ["position_right", "position_left"]
         )
         self.assertEqual(sent[-1][2]["start_epoch"], 2)
+
+    def test_quit_ends_the_session_and_the_node(self):
+        sent, _ = run([command("quit", trace_id="q"), command("start")])
+
+        self.assertEqual(
+            [(name, value) for name, value, _ in sent],
+            [
+                ("status_right", "started"),
+                ("status_left", "started"),
+                ("status_right", "stopped"),
+                ("status_left", "stopped"),
+            ],
+        )
+        self.assertEqual(sent[2][2], {"trace_id": "q", "start_epoch": 1})

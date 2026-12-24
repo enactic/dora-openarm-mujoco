@@ -68,7 +68,7 @@ uv run dora run dataflow-dummy.yaml
 |----|------|-------------|
 | `move_position_right` | `float32[8]` or `struct{qpos: float32[8]}` | Target joint positions for the right arm: joints 1-7 then the gripper. Legacy `new_position` structs are also accepted. |
 | `move_position_left` | `float32[8]` or `struct{qpos: float32[8]}` | Same layout for the left arm. |
-| `command` | `string[1]` | `start` begins a session and `stop` ends it; see [Sessions](#sessions). |
+| `command` | `string[1]` | `start` begins a session and `stop` ends it; `quit` ends the node. See [Sessions](#sessions). |
 | `request_position` | any | Sample both arms and publish `position_*`, with `commanded_position_*` for an arm that has taken a position command. The payload is ignored; `observation_timestamp` records the snapshot time. |
 | `request_state` | any | Sample both arms and publish `state_*`, with `commanded_position_*` for an arm that has taken a position command. The payload is ignored; `observation_timestamp` records the snapshot time. |
 | `pose_right` | `float32[7]` | VR controller pose `[x, y, z, qw, qx, qy, qz]`, expressed in the `--origin-frame` frame (default: the scene's `arm_origin` site). Used only with `--debug-frames`. |
@@ -126,6 +126,10 @@ advances by one, and the arms take position commands and answer requests.
 `timestamp`, and `start_epoch`. The node begins in its first session
 (`start_epoch` 1), or stopped (`start_epoch` 0) with `--no-start-on-startup`,
 and publishes its status on startup.
+
+`quit` ends the session as `stop` does and then ends the node. The simulator
+stands for the arms and the cameras together, so the nodes it feeds often feed
+it back, and none of them would end while waiting for the others' inputs.
 
 Every `position_*`, `state_*` and `commanded_position_*` output carries
 `start_epoch`. A position command whose metadata has a `start_epoch` other
