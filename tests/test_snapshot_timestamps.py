@@ -68,7 +68,11 @@ class SnapshotTimestampTests(unittest.TestCase):
                     main._run_dora(
                         node, None, None, None, None, lock, threading.Event(), -1, []
                     )
-                calls = node.send_output.call_args_list
+                calls = [
+                    call
+                    for call in node.send_output.call_args_list
+                    if not call.args[0].startswith("status_")
+                ]
                 self.assertEqual(
                     [call.args[0] for call in calls],
                     [f"{kind}_right", f"{kind}_left"] * 2,
@@ -76,7 +80,11 @@ class SnapshotTimestampTests(unittest.TestCase):
                 for call, timestamp in zip(calls, (100, 100, 200, 200)):
                     self.assertEqual(
                         call.kwargs["metadata"],
-                        {"trace_id": "preserve", "observation_timestamp": timestamp},
+                        {
+                            "trace_id": "preserve",
+                            "start_epoch": 1,
+                            "observation_timestamp": timestamp,
+                        },
                     )
                     if kind == "state":
                         output = call.args[1]
