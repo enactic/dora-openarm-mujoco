@@ -58,11 +58,12 @@ button_x : bool[1]
     The trigger is edge-detected: the button must be released before the
     next reset can fire.
 
-command : string["start"] or string["stop"]
+command : string["start"], string["stop"] or string["quit"]
     ``start`` begins a session: the arms take position commands and answer
     requests, and ``start_epoch`` advances by one. ``stop`` ends it: position
     commands and requests are ignored until the next ``start``. Each command
-    is answered on ``status_right`` and ``status_left``. With
+    is answered on ``status_right`` and ``status_left``. ``quit`` ends the
+    session as ``stop`` does, then ends the node. With
     ``--no-start-on-startup`` the node begins stopped.
 
 request_position : any
@@ -632,9 +633,11 @@ def _run_dora(
                     start_epoch += 1
                     commanded.clear()
                     send_status(event.get("metadata"))
-                elif command == "stop":
+                elif command in ("stop", "quit"):
                     started = False
                     send_status(event.get("metadata"))
+                    if command == "quit":
+                        break
             elif not started and (
                 eid in _ARM_INPUT_SIDES or eid in ("request_position", "request_state")
             ):
