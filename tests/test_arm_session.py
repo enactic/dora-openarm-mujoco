@@ -95,7 +95,8 @@ class ArmSessionTests(unittest.TestCase):
                 REQUEST,
                 move("right", 0.5),
             ],
-            times=[100],
+            # The target written, then the snapshot.
+            times=[10, 100],
             start_on_startup=False,
         )
 
@@ -108,6 +109,7 @@ class ArmSessionTests(unittest.TestCase):
                 ("status_left", "started"),
                 ("position_right", {"qpos": [0.0] * 8}),
                 ("position_left", {"qpos": [0.0] * 8}),
+                ("commanded_position_right", {"qpos": [0.25] * 8}),
                 *stopped,
             ],
         )
@@ -116,5 +118,42 @@ class ArmSessionTests(unittest.TestCase):
         self.assertEqual(sent[0][2], {"start_epoch": 0})
         self.assertEqual(sent[2][2], {"trace_id": "a", "start_epoch": 1})
         self.assertEqual(sent[4][2], {"start_epoch": 1, "observation_timestamp": 100})
-        self.assertEqual(sent[6][2], {"start_epoch": 1})
+        self.assertEqual(sent[7][2], {"start_epoch": 1})
         self.assertEqual(written, [("right", 0.25)])
+
+    def test_the_last_accepted_target_comes_with_each_snapshot(self):
+        sent, _ = run(
+            [
+                move("right", 0.25, start_epoch=1, timestamp=3, chunk_id=4),
+                move("right", 0.5, start_epoch=1, timestamp=4, chunk_id=5),
+                # Of another session than the current one: not taken.
+                move("left", 0.75, start_epoch=2),
+                REQUEST,
+                command("start"),
+                REQUEST,
+            ],
+            # The two targets written, then the two snapshots.
+            times=[10, 20, 100, 200],
+        )
+
+        commanded = [item for item in sent if item[0].startswith("commanded_")]
+        self.assertEqual(
+            commanded,
+            [
+                (
+                    "commanded_position_right",
+                    {"qpos": [0.5] * 8},
+                    {
+                        "start_epoch": 1,
+                        "chunk_id": 5,
+                        "observation_timestamp": 100,
+                        "dispatch_timestamp": 20,
+                    },
+                )
+            ],
+        )
+        # A new session has no target until it takes a command.
+        self.assertEqual(
+            [name for name, _, _ in sent[-2:]], ["position_right", "position_left"]
+        )
+        self.assertEqual(sent[-1][2]["start_epoch"], 2)
